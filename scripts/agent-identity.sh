@@ -257,16 +257,25 @@ print_env() {
     echo "agent-identity: identity '$identity' not configured; this session acts as you (see $docs)" >&2
     return 0
   fi
-  local bin="$runtime/bin" real_gh name email requester
+  local bin="$runtime/bin" real_gh name email requester pin repo
   real_gh="$(command -v gh || true)"
   [[ -n "$real_gh" && "$real_gh" != "$bin/gh" ]] || die "gh not found on PATH"
+  # The config and repo found now, pinned into the gh wrapper and the credential helper, so a
+  # call from a process that moved XDG_CONFIG_HOME, or from another checkout, still finds this
+  # identity (claude-sdlc#235).
+  [[ "$config" == /* ]] || config="$PWD/$config"
+  repo="$(repo_name)"
+  [[ "$config$repo$real_gh$self" != *"'"* ]] || die "a path or repo name with a ' in it can't be pinned"
+  pin="SDLC_AGENT_IDENTITY_NAME='$identity' SDLC_AGENT_CONFIG='$config' SDLC_AGENT_REPO='$repo'"
   mkdir -p "$bin" && chmod 700 "$runtime"
   # A gh that asks for a fresh token on every call, since installation tokens expire hourly.
   cat > "$bin/gh" <<EOF
 #!/usr/bin/env bash
-GH_TOKEN="\$(SDLC_AGENT_IDENTITY_NAME='$identity' "$self" token)" || exit 1
+# Calls that make no API call (no arguments, --version, --help) skip the token.
+case "\${1:-}" in ""|--version|--help|help|version) exec '$real_gh' "\$@" ;; esac
+GH_TOKEN="\$($pin '$self' token)" || exit 1
 export GH_TOKEN
-exec "$real_gh" "\$@"
+exec '$real_gh' "\$@"
 EOF
   chmod 700 "$bin/gh"
   name="${SDLC_AGENT_APP_SLUG}[bot]"
@@ -281,7 +290,7 @@ export GIT_AUTHOR_NAME='$name' GIT_AUTHOR_EMAIL='$email'
 export GIT_COMMITTER_NAME='$name' GIT_COMMITTER_EMAIL='$email'
 export GIT_CONFIG_COUNT=3
 export GIT_CONFIG_KEY_0='credential.https://github.com.helper' GIT_CONFIG_VALUE_0=''
-export GIT_CONFIG_KEY_1='credential.https://github.com.helper' GIT_CONFIG_VALUE_1='!SDLC_AGENT_IDENTITY_NAME=$identity "$self" git-credential'
+export GIT_CONFIG_KEY_1='credential.https://github.com.helper' GIT_CONFIG_VALUE_1='!SDLC_AGENT_IDENTITY_NAME=$identity SDLC_AGENT_CONFIG="$config" SDLC_AGENT_REPO=$repo "$self" git-credential'
 export GIT_CONFIG_KEY_2='url.https://github.com/.insteadOf' GIT_CONFIG_VALUE_2='git@github.com:'
 EOF
 }

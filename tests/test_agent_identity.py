@@ -151,3 +151,57 @@ def test_session_hook_is_silent_in_a_repo_without_an_app(agent_env, tmp_path):
     assert out.returncode == 0 and out.stderr == "" and out.stdout == ""
     assert not env_file.exists() or env_file.read_text() == ""
 
+
+
+def wrapper(tmp, env):
+    """The gh wrapper `env` writes, over a fake gh that prints the token it was given."""
+    fake = tmp / "bin" / "gh"
+    fake.write_text('#!/usr/bin/env bash\necho "token=${GH_TOKEN:-none} args=$*"\n')
+    fake.chmod(0o755)
+    out = identity(env, "env")
+    assert out.returncode == 0, out.stderr
+    gh = re.search(r"export PATH='([^']+)'", out.stdout)[1] + "/gh"
+    helper = re.search(r"GIT_CONFIG_VALUE_1='!([^']+)'", out.stdout)[1]
+    return gh, helper
+
+
+def test_the_gh_wrapper_keeps_its_identity_when_xdg_config_home_moves(agent_env, tmp_path):
+    # claude-sdlc#235: spellbound3d's smoke tests sandbox XDG_CONFIG_HOME, and the wrapper said "not
+    # configured". It pins the config it was written with.
+    tmp, env = agent_env
+    gh, _ = wrapper(tmp, env)
+    moved = {**env, "XDG_CONFIG_HOME": str(tmp_path / "sandbox")}
+    out = run([gh, "pr", "view"], env=moved)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == "token=ghs_test args=pr view"
+
+
+def test_the_gh_wrapper_keeps_its_repo_in_another_checkout(agent_env, tmp_path):
+    # From another directory with no SDLC_AGENT_REPO, the repo it was written for still holds.
+    tmp, env = agent_env
+    gh, _ = wrapper(tmp, env)
+    elsewhere = {k: v for k, v in env.items() if k != "SDLC_AGENT_REPO"}
+    (tmp_path / "other").mkdir()
+    out = run([gh, "api", "user"], env=elsewhere, cwd=tmp_path / "other")
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == "token=ghs_test args=api user"
+
+
+def test_git_credential_keeps_its_identity_when_xdg_config_home_moves(agent_env, tmp_path):
+    tmp, env = agent_env
+    _, helper = wrapper(tmp, env)
+    moved = {**env, "XDG_CONFIG_HOME": str(tmp_path / "sandbox")}
+    moved.pop("SDLC_AGENT_REPO")
+    out = run(["bash", "-c", helper + " get"], env=moved, input="host=github.com\n\n")
+    assert out.stdout == "username=x-access-token\npassword=ghs_test\n", out.stderr
+
+
+@pytest.mark.parametrize("args", [[], ["--version"], ["--help"]], ids=["none", "version", "help"])
+def test_the_gh_wrapper_mints_no_token_for_calls_that_make_no_api_call(agent_env, args):
+    tmp, env = agent_env
+    gh, _ = wrapper(tmp, env)
+    before = (tmp / "curl").read_text() if (tmp / "curl").exists() else ""
+    out = run([gh, *args], env={**env, "XDG_CONFIG_HOME": "/nonexistent"})
+    assert out.returncode == 0 and out.stdout.startswith("token=none"), out.stderr
+    after = (tmp / "curl").read_text() if (tmp / "curl").exists() else ""
+    assert after == before, "no token request"
