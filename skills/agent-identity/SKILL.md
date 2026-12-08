@@ -11,6 +11,8 @@ Claude sessions can run under their own GitHub identity, a GitHub App that shows
 
 Check which applies: `echo "${SDLC_AGENT_IDENTITY:-person}"`.
 
+If it says `person` in a repo that has an App (`.claude/settings.json` enables this plugin and its `agent-identity.sh show` prints the App), the session started while the plugin was being installed, and its startup hook never ran. Don't push, comment or open PRs as the person: tell them to start a new session and check again. <!-- rule: identity.restart-after-install -->
+
 ## Who acts as whom
 
 One App, the identity `agent`, serves every local Claude session and the spec workflow. It is never the person. The CI reviewer and the `@claude` bot are a different identity (`claude[bot]`, from the review and mention workflows); they aren't yours to act as. <!-- rule: identity.who-is-who -->
