@@ -34,6 +34,9 @@
 #          Print an installation token for this repo (cached; renewed when <10 minutes remain).
 #        agent-identity.sh git-credential get
 #          Git credential helper: answers with the token for github.com.
+#        agent-identity.sh bump-pins [--ref <sha>] [--dry-run] [owner/name ...]
+#          Open one PR per repo that pins this plugin, moving the pin to --ref (default: latest
+#          on main). Each PR comes from that repo's own App (scripts/bump-pins.py).
 #        agent-identity.sh env
 #          Print `export` lines that make git and gh in a session act as the App. Used by
 #          the SessionStart hook (scripts/session-hook.sh).
@@ -471,6 +474,7 @@ case "${1:-}" in
   doctor) doctor ;;
   rekey) shift; rekey "$@" ;;
   create) shift; exec python3 "$(dirname "$self")/create-agent-apps.py" "$@" ;;
+  bump-pins) shift; exec python3 "$(dirname "$self")/bump-pins.py" "$@" ;;
   check) check ;;
   show) load_config || exit 1; echo "$SDLC_AGENT_APP_ID $SDLC_AGENT_APP_SLUG" ;;
   key) load_config || exit 1; private_key ;;

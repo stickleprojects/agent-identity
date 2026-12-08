@@ -6,7 +6,8 @@ Extracted from [claude-sdlc](https://github.com/stickleprojects/claude-sdlc) (v0
 
 | | |
 |---|---|
-| `scripts/agent-identity.sh` | `create` (one-click App via GitHub's manifest flow), `setup`, `use` (share an App), `doctor`, `rekey`, `check`, `show`, `token` (1-hour, cached in `$XDG_RUNTIME_DIR`), `git-credential`, `env` |
+| `scripts/agent-identity.sh` | `create` (one-click App via GitHub's manifest flow), `setup`, `use` (share an App), `doctor`, `rekey`, `check`, `show`, `token` (1-hour, cached in `$XDG_RUNTIME_DIR`), `git-credential`, `env`, `bump-pins` |
+| `scripts/bump-pins.py` | `agent-identity.sh bump-pins`: one pin-bump PR per repo that pins this plugin |
 | `scripts/create-agent-apps.py` | The manifest flow behind `create`. `--profile sdlc` (default) or `minimal`, plus `--permission name=read\|write` |
 | `scripts/session-hook.sh` + `hooks/hooks.json` | SessionStart: puts the identity's environment into every Bash command of the session. Does nothing when no App is configured |
 | `skills/agent-identity/` | How to act as the agent: sign posts, no @-mentions, fetch and merge before pushing, people approve and merge |
@@ -34,6 +35,8 @@ The private key stays in the keyring (`secret-tool`, service `claude-sdlc`) or a
 **Updates and the session:** `gh` and git's credential helper in a session call this plugin's scripts by their path in the plugin cache, which is versioned. If the plugin is updated while a session runs, that session's `gh` and `git push` fail until it's restarted. The token cache (`$XDG_RUNTIME_DIR/sdlc-agent-<uid>`) is shared with claude-sdlc's copy on purpose: same format, same App, one token.
 
 **First session after enabling it:** when a session's startup installs the plugin (the first session after the repo's settings enable it, or after the pinned commit changes), its SessionStart hook doesn't run in that session, so `SDLC_AGENT_IDENTITY` is empty and the session acts as you, though `agent-identity.sh doctor` passes. Start a new session once more (a new conversation is enough; VS Code needn't restart) and check `echo $SDLC_AGENT_IDENTITY` prints `<app>[bot]`.
+
+**Moving to a new version:** `agent-identity.sh bump-pins` opens one PR per repo that pins this plugin, moving the pin to the latest commit on main (or `--ref <sha>`). It finds the repos from the Apps on this machine (`~/.config/sdlc/*/agent.env`), works through the GitHub API without checking anything out, and opens each PR as that repo's own App, so each still needs the person's review. `--dry-run` shows what it would do. The SessionStart hook says when main has a newer version than a repo runs, checking at most once a day (`AGENT_ID_UPDATE_CHECK=0` turns it off).
 
 **In a repo with no App** (e.g. the plugin enabled at user scope), the session hook stays silent and the session acts as you.
 
