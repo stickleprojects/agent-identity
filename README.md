@@ -33,6 +33,8 @@ The private key stays in the keyring (`secret-tool`, service `claude-sdlc`) or a
 
 **Updates and the session:** `gh` and git's credential helper in a session call this plugin's scripts by their path in the plugin cache, which is versioned. If the plugin is updated while a session runs, that session's `gh` and `git push` fail until it's restarted. The token cache (`$XDG_RUNTIME_DIR/sdlc-agent-<uid>`) is shared with claude-sdlc's copy on purpose: same format, same App, one token.
 
+**First session after enabling it:** when a session's startup installs the plugin (the first session after the repo's settings enable it, or after the pinned commit changes), its SessionStart hook doesn't run in that session, so `SDLC_AGENT_IDENTITY` is empty and the session acts as you, though `agent-identity.sh doctor` passes. Start a new session once more (a new conversation is enough; VS Code needn't restart) and check `echo $SDLC_AGENT_IDENTITY` prints `<app>[bot]`.
+
 **In a repo with no App** (e.g. the plugin enabled at user scope), the session hook stays silent and the session acts as you.
 
 **Not here (stays in claude-sdlc):** `auto-merge.sh`, the production gate, the launcher half of `agent-session.sh`, and CI, which uses `actions/create-github-app-token` with the variables above.
