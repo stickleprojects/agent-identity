@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Create Claude's GitHub App identity with GitHub's App manifest flow.
 
-Usage: agent-identity.sh create [--name PREFIX] [--org ORG] [--yes] [--no-browser]
+Usage: agent-identity.sh create [--identity NAME] [--name PREFIX] [--org ORG] [--yes] [--no-browser]
 
 Run it in each repo that uses the pipeline: the App belongs to that repo, and is named after it
 (<prefix>-claude). It's the identity `agent`, used by every Claude session in the repo and by
 the spec workflow, so Claude never acts as the person.
+
+  --identity po    make a second App beside `agent`, named <prefix>-po-claude, for something that
+                   must not act as the identity that writes the code. Its permissions default to
+                   the "reviewer" profile, and the `agent` App and its config aren't touched.
 
   (in a terminal)  asks whether to reuse an App already on this machine, then for the name
                    prefix (default: the repo's name, made safe); shows what it will create and
@@ -15,8 +19,8 @@ the spec workflow, so Claude never acts as the person.
 How it works: a small server on 127.0.0.1 serves a page that posts the App's manifest to
 GitHub. You click "Create GitHub App"; GitHub redirects back here with a one-time code, which is
 exchanged for the App's id and private key (POST /app-manifests/{code}/conversions). The key
-goes into the keyring, the id and slug into ~/.config/sdlc/<identity>.env, and the browser moves
-on to the App's install page. After you install it, GitHub sends you back here.
+goes into the keyring, the id and slug into ~/.config/sdlc/<owner>_<repo>/<identity>.env, and the browser
+moves on to the App's install page. After you install it, GitHub sends you back here.
 
 Standard library only, so consumers need nothing installed. Env: SDLC_GITHUB_WEB and
 SDLC_GITHUB_API override github.com (tests); SDLC_AGENT_KEY_STORE_DIR stores keys as files in
@@ -63,6 +67,8 @@ KEYS_DIR: Path | None = None
 # needs: commit and push (workflows too, since builds may change CI), open PRs, comment and label,
 # read CI, and read repo variables (claude-sdlc's auto-merge.sh reads SDLC_AUTO_MERGE from a
 # session). "minimal" is the least an agent needs to work on a repo; add to it with --permission.
+# "reviewer", the default for any identity but `agent`, comments on and reviews PRs but can't push.
+# GitHub has no permission for reviewing without approving: pull_requests=write allows both.
 PROFILES = {
     "minimal": {
         "contents": "write",
@@ -73,6 +79,7 @@ PROFILES = {
         "statuses": "read",
     },
 }
+PROFILES["reviewer"] = {**PROFILES["minimal"], "contents": "read"}
 PERMISSION_LEVELS = ("read", "write")
 PROFILES["sdlc"] = {
     "contents": "write",
@@ -134,8 +141,31 @@ def _pick(ask, question: str, options: list[str], default: int = 1) -> int:
         print(f"  please answer 1-{len(options)}")
 
 
-def new_identity(prefix: str) -> Identity:
-    return Identity("agent", f"{prefix}{SUFFIX}"[:NAME_LIMIT])
+def new_identity(prefix: str, name: str = "agent") -> Identity:
+    """`agent` is <prefix>-claude; any other identity is <prefix>-<name>-claude. A long prefix is
+    cut, never the rest, so two identities of one repo can't get the same App name."""
+    suffix = SUFFIX if name == "agent" else f"-{name}{SUFFIX}"
+    return Identity(name, prefix[: NAME_LIMIT - len(suffix)].rstrip("-") + suffix)
+
+
+def identity_name(value: str) -> str:
+    """--identity: the names agent-identity.sh accepts, short enough to leave room for a prefix."""
+    if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", value) or len(value) > 16:
+        raise argparse.ArgumentTypeError("use at most 16 lowercase letters, digits and single dashes")
+    return value
+
+
+def audience(identity: Identity) -> str:
+    return "every Claude session in this repo" if identity.name == "agent" else f"the identity '{identity.name}'"
+
+
+def powers(identity: Identity) -> str:
+    """What the App could do to the code, in a few words, for the question before it's created."""
+    if identity.permissions.get("workflows") == "write":
+        return "can change .github/workflows"
+    if identity.permissions.get("contents") == "write":
+        return "can push code, not .github/workflows"
+    return "can't push code"
 
 
 def choose_existing(existing: list[tuple[str, Path]], ask=input):
@@ -157,9 +187,9 @@ def describe(identities: list[Identity]) -> str:
     reused = [i for i in identities if i.existing is not None]
     lines = []
     if new:
-        lines.append("\nAbout to create 1 GitHub App, for every Claude session in this repo:")
+        lines.append(f"\nAbout to create 1 GitHub App, for {audience(new[0])}:")
         for i in new:
-            lines.append(f"  {i.app_name:<34}  (can change .github/workflows)")
+            lines.append(f"  {i.app_name:<34}  ({powers(i)})")
             lines.append(f"  {'':<34}  config: {target_of(i)}")
     if reused:
         lines.append("\nReusing (nothing created, no key changed):")
@@ -180,10 +210,11 @@ def confirm(identities: list[Identity], ask=input) -> bool:
 
 
 def manifest(identity: Identity, base_url: str, owner: str, repo: str = "") -> dict:
+    who = "" if identity.name == "agent" else f" ({identity.name})"
     return {
         "name": identity.app_name,
         "url": f"{GITHUB}/{repo or owner}",
-        "description": f"Claude for {repo or owner}" + (", via the claude-sdlc pipeline." if PROFILE == "sdlc" else "."),
+        "description": f"Claude{who} for {repo or owner}" + (", via the claude-sdlc pipeline." if PROFILE == "sdlc" else "."),
         "public": False,
         # No hook_attributes: the App uses no webhook, and GitHub rejects a hook URL it can't
         # reach from the internet, even an inactive one (#102). The localhost redirect and
@@ -482,8 +513,11 @@ def make_handler(flow: Flow):
                 200,
                 page(
                     f"Create {ident.app_name} ({n} of {total})",
-                    "<p>For every Claude session in this repo. GitHub will ask you to "
+                    f"<p>For {html.escape(audience(ident))}. GitHub will ask you to "
                     "confirm the name and create the App, then to install it.</p>"
+                    "<p>On the install page choose <b>Only select repositories</b> and pick "
+                    f"{html.escape(flow.repo or 'this repo')}: that choice is what limits the App "
+                    "to it.</p>"
                     "<p>If GitHub asks you to sign in, do, then come back to this page: the"
                     " form may not survive the sign-in. If GitHub says the name is taken, you"
                     " probably made this App before: <a href='/next'>skip it</a>, and the"
@@ -562,6 +596,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="agent-identity.sh create", description=__doc__.split("\n\n")[0]
     )
+    parser.add_argument("--identity", type=identity_name, default="agent", metavar="NAME",
+                        help="which identity to make (default agent); e.g. po for a second App")
     parser.add_argument("--use", type=Path, metavar="CONFIG", help="reuse this existing App config")
     where = parser.add_mutually_exclusive_group()
     where.add_argument("--config", type=Path, help="write the new App's config to this file")
@@ -573,14 +609,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--org", help="create the App under this organization, not your account")
     parser.add_argument("--port", type=int, default=0, help="local port (default: any free one)")
     parser.add_argument("--no-browser", action="store_true", help="print the URL instead")
-    parser.add_argument("--profile", choices=sorted(PROFILES), default=setting("AGENT_PROFILE", "sdlc"),
-                        help="the App's permission set (default sdlc; env AGENT_ID_PROFILE)")
+    parser.add_argument("--profile", choices=sorted(PROFILES), default=None,
+                        help="the App's permission set (default sdlc, env AGENT_ID_PROFILE; "
+                             "reviewer for any --identity but agent)")
     parser.add_argument("--permission", action="append", default=[], metavar="NAME=LEVEL",
                         help="add or change one permission on top of the profile, e.g. workflows=write")
     args = parser.parse_args(argv)
     global PERMISSIONS, PROFILE
-    PROFILE = args.profile
-    PERMISSIONS = dict(PROFILES[args.profile])
+    # The environment's profile is meant for `agent`, so it never widens another identity.
+    default_profile = setting("AGENT_PROFILE", "sdlc") if args.identity == "agent" else "reviewer"
+    PROFILE = args.profile or default_profile
+    if PROFILE not in PROFILES:
+        parser.error(f"unknown profile {PROFILE!r}: use one of {', '.join(sorted(PROFILES))}")
+    PERMISSIONS = dict(PROFILES[PROFILE])
     for item in args.permission:
         name, _, level = item.partition("=")
         if not re.fullmatch(r"[a-z_]+", name) or level not in PERMISSION_LEVELS:
@@ -605,8 +646,8 @@ def main(argv: list[str] | None = None) -> int:
         if not match:
             raise SystemExit(f"{args.use} isn't an App config (needs SDLC_AGENT_APP_ID and _SLUG)")
         slug, path = match[0]
-        identities = [Identity("agent", slug, slug=slug, existing=path)]
-    elif interactive:
+        identities = [Identity(args.identity, slug, slug=slug, existing=path)]
+    elif interactive and args.identity == "agent":  # a second identity is never offered the first's App
         reuse = choose_existing(existing)
         identities = [reuse] if reuse else None
     if identities is None:
@@ -619,7 +660,7 @@ def main(argv: list[str] | None = None) -> int:
             prefix = default_prefix
         if not prefix:
             raise SystemExit("the name prefix needs letters or digits")
-        identities = [new_identity(prefix)]
+        identities = [new_identity(prefix, args.identity)]
 
     new = [i for i in identities if i.existing is None]
     for i in new:
@@ -668,7 +709,9 @@ def main(argv: list[str] | None = None) -> int:
     for ident in flow.skipped:
         print(f"Skipped {ident.app_name}. If GitHub said the name is taken:")
         print(recovery_hint(ident.app_name, ident.name))
-    if PROFILE == "sdlc":
+    if args.identity != "agent":
+        print(f"Next: SDLC_AGENT_IDENTITY_NAME={args.identity} agent-identity.sh doctor")
+    elif PROFILE == "sdlc":
         print("Next, in this repo: .sdlc/scripts/bootstrap-github.sh --mode team --skip-token")
     else:
         print("Next: agent-identity.sh doctor, then require your review on main (branch protection).")

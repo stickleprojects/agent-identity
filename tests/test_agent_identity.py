@@ -233,3 +233,17 @@ def test_the_wrapper_never_wraps_another_repos_wrapper(agent_env):
     assert out.returncode == 0, out.stderr
     text = open(gh_r).read()
     assert f"exec '{tmp / 'bin' / 'gh'}'" in text, text
+
+
+def test_doctor_shows_what_the_app_may_do_and_warns_when_it_covers_every_repo(agent_env):
+    tmp, env = agent_env
+    body = {"id": 77, "repository_selection": "selected", "permissions": {"contents": "read"},
+            "html_url": "https://github.test/installations/77"}
+    (tmp / "body-installation").write_text(json.dumps(body))
+    out = identity(env, "doctor")
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "permissions: contents read" in out.stdout and "ALL" not in out.stdout
+    (tmp / "body-installation").write_text(json.dumps({**body, "repository_selection": "all"}))
+    out = identity(env, "doctor")
+    assert out.returncode == 0 and "installed on ALL" in out.stdout
+    assert "https://github.test/installations/77" in out.stdout

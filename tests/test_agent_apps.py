@@ -470,3 +470,78 @@ def test_only_the_sdlc_profile_mentions_the_pipeline(apps):
     assert "claude-sdlc" in json.dumps(apps.manifest(agent, "http://127.0.0.1:1", "o", "r"))
     apps.PROFILE = "minimal"
     assert "claude-sdlc" not in json.dumps(apps.manifest(agent, "http://127.0.0.1:1", "o", "r"))
+
+
+# --- a second identity (create --identity po) ----------------------------------------------------
+
+
+def test_a_second_identity_gets_its_own_app_name(apps):
+    po = apps.new_identity("pc-shop-godot", "po")
+    assert po.name == "po" and po.app_name == "pc-shop-godot-po-claude"
+    long = "a" * 27
+    names = {apps.new_identity(long, n).app_name for n in ("agent", "po", "qa")}
+    assert len(names) == 3 and all(len(n) <= 34 and n.endswith("-claude") for n in names)
+
+
+def test_a_second_identity_cannot_push_unless_asked(apps, monkeypatch):
+    # The environment's profile is for `agent`: it must not widen the reviewer.
+    monkeypatch.setenv("AGENT_ID_PROFILE", "sdlc")
+    _main_until_repo(apps, monkeypatch, "--identity", "po", "--yes", "--no-browser")
+    assert apps.PERMISSIONS == {"contents": "read", "pull_requests": "write", "issues": "write",
+                                "metadata": "read", "checks": "read", "statuses": "read"}
+    text = apps.describe([apps.new_identity("x", "po")])
+    assert "can't push code" in text and "identity 'po'" in text and "every Claude session" not in text
+    _main_until_repo(apps, monkeypatch, "--identity", "po", "--profile", "minimal", "--yes")
+    assert apps.PERMISSIONS["contents"] == "write"
+    _main_until_repo(apps, monkeypatch, "--yes")
+    assert apps.PROFILE == "sdlc", "agent keeps its default"
+
+
+@pytest.mark.parametrize("bad", ["PO", "../x", "a b", "-po", "", "a" * 17])
+def test_a_bad_identity_name_is_refused(apps, monkeypatch, bad):
+    assert _main_until_repo(apps, monkeypatch, f"--identity={bad}", "--yes") == 2
+
+
+def test_creating_a_second_identity_leaves_the_agent_alone(apps, fake_api, monkeypatch, tmp_path):
+    # The whole of main(), with the test as the browser.
+    monkeypatch.setenv("SDLC_AGENT_REPO", "o/r")
+    monkeypatch.setattr(apps, "bot_id", lambda slug: 900)
+    agent = _app_config(tmp_path / "config/sdlc/o_r/agent.env", "r-claude")
+    before = agent.read_text()
+    fake_api.body = json.dumps({"id": 12, "slug": "r-po-claude", "pem": "-----BEGIN KEY-----"})
+    seen = {}
+
+    def browser(url):
+        base = url.removesuffix("/start")
+        seen["page"] = _get(url)[1]
+        form = _Form()
+        form.feed(seen["page"])
+        seen["manifest"] = form.manifest
+        assert _get(f"{base}/created?code=c&state={form.action.split('state=')[1]}")[0] == 302
+        _get(f"{base}/installed")
+        _get(f"{base}/start")
+
+    monkeypatch.setattr(apps.webbrowser, "open", browser)
+    assert apps.main(["--identity", "po", "--yes"]) == 0
+    assert seen["manifest"]["name"] == "r-po-claude"
+    assert seen["manifest"]["default_permissions"]["contents"] == "read"
+    assert "workflows" not in seen["manifest"]["default_permissions"]
+    assert "Only select repositories" in seen["page"]
+    assert "SDLC_AGENT_APP_SLUG=r-po-claude" in (tmp_path / "config/sdlc/o_r/po.env").read_text()
+    assert agent.read_text() == before
+
+
+def test_a_second_identity_is_not_offered_the_agents_app(apps, monkeypatch, tmp_path):
+    monkeypatch.setenv("SDLC_AGENT_REPO", "o/r")
+    _app_config(tmp_path / "config/sdlc/o_r/agent.env", "r-claude")
+    monkeypatch.setattr(apps.sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(apps.sys.stdout, "isatty", lambda: True, raising=False)
+    asked = []
+    monkeypatch.setattr(apps, "choose_existing", lambda *a, **k: asked.append("reuse"))
+    monkeypatch.setattr(apps, "ask_prefix", lambda default: asked.append("prefix") or default)
+    monkeypatch.setattr(apps, "confirm", lambda ids: asked.append(ids[0].app_name))
+    assert apps.main(["--identity", "po", "--no-browser"]) == 1
+    assert asked == ["prefix", "r-po-claude"]
+    asked.clear()
+    assert apps.main(["--no-browser"]) == 1
+    assert asked == ["reuse", "prefix", "r-claude"], "agent is still offered the Apps it can share"

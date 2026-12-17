@@ -14,7 +14,7 @@ By default, Claude sessions use your `gh` login and your git credentials, so the
 
 Claude never acts as you: comments are signed `— Claude`, and each commit carries a `Requested-by:` trailer naming the person who asked. The reviewer is a different identity from the author, so Claude never reviews as the account that wrote the code.
 
-**More than one App later:** the identity name is a parameter (`SDLC_AGENT_IDENTITY_NAME`, `setup --identity <name>`), so a second App can be set up beside `agent` without changing it. Choosing which sessions use it would be new work; per-persona Apps were tried in claude-sdlc #61 and taken out to keep one identity.
+**More than one App later:** the identity name is a parameter (`SDLC_AGENT_IDENTITY_NAME`, `--identity <name>`), so a second App can sit beside `agent` without changing it. `create --identity po` makes one (see [setup.md](setup.md#a-second-identity-eg-a-product-owner)). Sessions still start as `agent`; whatever uses the second App asks for its token on each call, with `SDLC_AGENT_IDENTITY_NAME=po agent-identity.sh token`. Per-persona Apps for whole sessions were tried in claude-sdlc #61 and taken out.
 
 ## Set it up (once per repo, about 5 minutes)
 

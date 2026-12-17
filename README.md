@@ -8,7 +8,7 @@ Extracted from [claude-sdlc](https://github.com/stickleprojects/claude-sdlc) (v0
 |---|---|
 | `scripts/agent-identity.sh` | `create` (one-click App via GitHub's manifest flow), `setup`, `use` (share an App), `doctor`, `rekey`, `check`, `show`, `token` (1-hour, cached in `$XDG_RUNTIME_DIR`), `git-credential`, `env`, `bump-pins` |
 | `scripts/bump-pins.py` | `agent-identity.sh bump-pins`: one pin-bump PR per repo that pins this plugin |
-| `scripts/create-agent-apps.py` | The manifest flow behind `create`. `--profile sdlc` (default) or `minimal`, plus `--permission name=read\|write` |
+| `scripts/create-agent-apps.py` | The manifest flow behind `create`. `--profile sdlc` (default), `minimal` or `reviewer`, `--identity <name>` for a second App (e.g. `po`), plus `--permission name=read\|write` |
 | `scripts/session-hook.sh` + `hooks/hooks.json` | SessionStart: puts the identity's environment into every Bash command of the session. Does nothing when no App is configured |
 | `skills/agent-identity/` | How to act as the agent: sign posts, no @-mentions, fetch and merge before pushing, people approve and merge |
 
