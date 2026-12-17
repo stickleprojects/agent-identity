@@ -110,6 +110,20 @@ To check: `scripts/agent-identity.sh check` prints `ok: a token for this repo wa
 
 From then on, every Claude session in this repo commits, pushes and comments as the App. A SessionStart hook in `.claude/settings.json` takes care of that.
 
+## A second identity, e.g. a product owner
+
+```
+scripts/agent-identity.sh create --identity po
+```
+
+This makes another App, `<repo>-po-claude`, beside the repo's `agent` App, for something that must not act as the identity that writes the code. It writes `po.env` next to `agent.env`, and touches neither the `agent` App nor its config.
+
+- **Permissions** default to the `reviewer` profile: it reads code and checks, and comments on and reviews PRs and issues. It can't push code or change workflows. Give `--profile` or `--permission` to change that.
+- **It could still approve.** GitHub has one permission for requesting changes and for approving. If it must never approve, keep a person's approval required, and block approving where it runs.
+- **On the install page,** choose **Only select repositories** and pick this repo. That choice is what limits the App to it.
+
+Check it with `SDLC_AGENT_IDENTITY_NAME=po scripts/agent-identity.sh doctor`, which also lists its permissions.
+
 ## Choosing where things live
 
 The default places are above. Everything can go elsewhere:

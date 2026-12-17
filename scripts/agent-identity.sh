@@ -6,9 +6,9 @@
 # workflow. The identity name is a parameter (SDLC_AGENT_IDENTITY_NAME, --identity), so a
 # second App can be added later without changing how the first one works.
 #
-# Usage: agent-identity.sh create [--name <app name>] [--org <org>]
+# Usage: agent-identity.sh create [--identity <name>] [--name <prefix>] [--org <org>]
 #          Create the App in your browser with GitHub's manifest flow, and store it as `setup`
-#          would.
+#          would. --identity po makes a second App beside `agent` that can review but not push.
 #        agent-identity.sh use <app config file> [--identity <name>] [--force]
 #          Share an App that already exists (made for another repo, or a shared config kept
 #          wherever you like): point this repo's identity at its config. Creates nothing and
@@ -387,7 +387,7 @@ rekey_help() {
 
 # Check each link from config to token; stop at the first broken one and say how to fix it.
 doctor() {
-  local repo app err slug
+  local repo app err slug perms
   repo="$(repo_name)"
   err="$(mktemp)"
   fail() { echo "  FAIL: $1"; echo "  fix:  $2"; rm -f "$err"; exit 1; }
@@ -403,9 +403,15 @@ doctor() {
   [[ "$slug" == "$SDLC_AGENT_APP_SLUG" ]] \
     || fail "the key and App id belong to '${slug:-?}', but the config says $SDLC_AGENT_APP_SLUG" "$(rekey_help)"
   echo "  ok:   GitHub accepts the key for $slug"
-  github GET "/repos/$repo/installation" >/dev/null 2>"$err" \
+  app="$(github GET "/repos/$repo/installation" 2>"$err")" \
     || fail "$(head -1 "$err" | sed 's/^agent-identity: //')" "$(sed -n 2p "$err" | sed 's/^ *//')"
   echo "  ok:   installed on $repo"
+  perms="$(jq -r '(.permissions // {}) | to_entries | map("\(.key) \(.value)") | join(", ")' <<<"$app" 2>/dev/null || true)"
+  [[ -z "$perms" ]] || echo "        permissions: $perms"
+  if [[ "$(jq -r '.repository_selection // empty' <<<"$app" 2>/dev/null || true)" == all ]]; then
+    echo "  note: installed on ALL the account's repos, so its tokens reach every one; to limit it, choose"
+    echo "        'Only select repositories' at $(jq -r '.html_url // "https://github.com/settings/installations"' <<<"$app")"
+  fi
   rm -f "$runtime/$identity-${repo//\//_}.json"
   (token) >/dev/null 2>"$err" || fail "no token: $(tr '\n' ' ' <"$err")" "see the message above"
   echo "  ok:   token issued: ${slug}[bot] can act on $repo"
