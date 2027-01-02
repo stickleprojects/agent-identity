@@ -71,6 +71,8 @@ Without the App set up, both routes do nothing, and the session acts as you, as 
 
 ## Notes
 
+- **A user-owned Project:** the App can't reach it. The token that can is the owner's alone to set, and sessions never hold it: [project-token.md](project-token.md).
+
 - **Tokens:** installation tokens last one hour, and the scripts renew them. The cache sits in `$XDG_RUNTIME_DIR` (memory-backed). The only long-lived secret is the private key, which stays in the keyring and in the repo's `SDLC_AGENT_APP_KEY` secret.
 - **Rotating the key:** generate a new one on the App's page, re-run step 3 and `bootstrap-github.sh`, then delete the old key on GitHub.
 - **Your own PRs in team mode:** a PR you open yourself needs someone else's approval. Open PRs through a Claude session instead (Claude is the author, you approve), or keep `--mode solo` for that repo.
